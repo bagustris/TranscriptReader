@@ -76,7 +76,7 @@ def _build_vllm_cmd(model: str) -> list[str]:
         "--gpu-memory-utilization",
         ".9",
         "--served-model-name",
-        _cs.VLLM_MODEL_NAME,
+        model,  # the name that process_file() asks for
     ]
 
 

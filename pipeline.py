@@ -14,8 +14,10 @@ def parse_transcript(ocr_markdown: str) -> dict:
     Handles the ITS bilingual transcript layout where:
     - S column = semester number (ignore it)
     - K column = SKS/credit value (use this)
-    - Grades: A→A, AB→A, B→B, BC→C, C→C, D/E→exclude
-    - Duplicate course codes → keep first occurrence only
+    - Grades: A→A, AB→A, B→B, BC→C, C→C, D/E/F→exclude
+    - Duplicate course codes → keep first passed occurrence only (a failed
+      course may be passed on a retake)
+    - Unknown grades (e.g. "-" for a running course) → exclude with a warning
     - Merged-cell course groups (Final Project, Praktikum Sistem) → count once
     """
 
@@ -63,11 +65,14 @@ def parse_transcript(ocr_markdown: str) -> dict:
 
     parser = _Parser()
     parser.feed(ocr_markdown)
+    if not parser.rows:
+        print("warning: no table found, no credits counted (ocr-parse needs a scanned PDF)",
+              file=sys.stderr)
 
     # ITS 5-stage grade → output category
     GRADE_MAP = {"A": "A", "AB": "A", "B": "B", "BC": "C", "C": "C", "Pass": "Pass"}
-    LETTER_MAP = {"A+": "S", "A-": "A", "B+": "B", "B-": "C", "C+": "C"}
-    EXCLUDED = {"D", "E"}
+    LETTER_MAP = {"S": "S", "A+": "S", "A-": "A", "B+": "B", "B-": "C", "C+": "C"}
+    EXCLUDED = {"D", "E", "F"}
 
     totals: dict[str, float] = {"S": 0.0, "A": 0.0, "B": 0.0, "C": 0.0, "Pass": 0.0}
     seen_codes: set[str] = set()
@@ -93,10 +98,21 @@ def parse_transcript(ocr_markdown: str) -> dict:
             # Skip exact code duplicates (bilingual same-code entries)
             if code in seen_codes:
                 continue
-            seen_codes.add(code)
 
             if grade in EXCLUDED:
                 continue
+
+            category = GRADE_MAP.get(grade) or LETTER_MAP.get(grade)
+            if category is None:
+                print(f"warning: {code}: unknown grade {grade!r}, not counted", file=sys.stderr)
+                continue
+
+            try:
+                credit = float(k_str)
+            except ValueError:
+                print(f"warning: {code}: cannot read credits {k_str!r}, not counted", file=sys.stderr)
+                continue
+            seen_codes.add(code)
 
             # Merged-cell groups: treat all rows sharing a group name as one course
             group_key = None
@@ -108,16 +124,6 @@ def parse_transcript(ocr_markdown: str) -> dict:
                 if group_key in group_seen:
                     continue
                 group_seen.add(group_key)
-
-            try:
-                credit = float(k_str)
-            except ValueError:
-                continue
-
-            if grade in GRADE_MAP:
-                category = GRADE_MAP[grade]
-            else:
-                category = LETTER_MAP.get(grade, "C")
 
             totals[category] += credit
 
@@ -167,7 +173,9 @@ def validate_output(client: OpenAI, model: str, llm_output: str) -> str:
     """Step 2 (design 03): Validate / correct the extracted JSON."""
     user_msg = prompts.VALIDATION_USER.format(llm_output=llm_output)
     result = _chat(client, model, prompts.VALIDATION_SYSTEM, user_msg)
-    if result == "VALID":
+    try:
+        json.loads(result)
+    except ValueError:  # "VALID", or a variant such as "VALID."
         return llm_output
     return result
 
