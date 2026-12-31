@@ -65,6 +65,9 @@ def parse_transcript(ocr_markdown: str) -> dict:
 
     parser = _Parser()
     parser.feed(ocr_markdown)
+    if not parser.rows:
+        print("warning: no table found, no credits counted (ocr-parse needs a scanned PDF)",
+              file=sys.stderr)
 
     # ITS 5-stage grade → output category
     GRADE_MAP = {"A": "A", "AB": "A", "B": "B", "BC": "C", "C": "C", "Pass": "Pass"}
@@ -170,7 +173,9 @@ def validate_output(client: OpenAI, model: str, llm_output: str) -> str:
     """Step 2 (design 03): Validate / correct the extracted JSON."""
     user_msg = prompts.VALIDATION_USER.format(llm_output=llm_output)
     result = _chat(client, model, prompts.VALIDATION_SYSTEM, user_msg)
-    if result == "VALID":
+    try:
+        json.loads(result)
+    except ValueError:  # "VALID", or a variant such as "VALID."
         return llm_output
     return result
 
